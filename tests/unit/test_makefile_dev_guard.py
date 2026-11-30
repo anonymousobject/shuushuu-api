@@ -81,12 +81,18 @@ def test_dev_targets_refuse_a_production_env(host: Host, target: str) -> None:
     assert host.docker_calls() == []
 
 
+# Every spelling compose's dotenv parser reads as production or staging. Case
+# is not varied: app/config.py's pattern is case-sensitive, so a .env with
+# ENVIRONMENT=Production cannot run a prod stack in the first place.
 @pytest.mark.parametrize(
     "environment_line",
     [
         "ENVIRONMENT=staging",
         'ENVIRONMENT="production"',
         "ENVIRONMENT='production'",
+        "ENVIRONMENT = production",
+        "export ENVIRONMENT=production",
+        "  ENVIRONMENT=production",
     ],
 )
 def test_dev_up_refuses_any_non_dev_environment(host: Host, environment_line: str) -> None:
@@ -109,7 +115,11 @@ def test_dev_targets_run_on_a_dev_env(host: Host, target: str, compose_call: str
     assert host.docker_calls() == [compose_call]
 
 
-@pytest.mark.parametrize("env_content", ["DEBUG=true\n", None], ids=["unset", "no-env-file"])
+@pytest.mark.parametrize(
+    "env_content",
+    ["DEBUG=true\n", "# ENVIRONMENT=production\n", None],
+    ids=["unset", "commented-out", "no-env-file"],
+)
 def test_dev_up_runs_when_environment_is_left_to_the_default(
     host: Host, env_content: str | None
 ) -> None:

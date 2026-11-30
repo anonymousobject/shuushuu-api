@@ -112,9 +112,11 @@ dev-ps:
 # unset (app/config.py defaults it to development). And it guards dev-down:
 # dev, test and prod all share this directory's compose project name, so
 # `make dev-down` on the prod host removes the live prod containers. Nothing
-# legitimate runs dev-down against a production .env.
+# legitimate runs dev-down against a production .env. Being a refusal, it fails
+# open on a spelling it doesn't recognise, so it matches every form compose's
+# dotenv parser accepts: leading space, `export`, spaces around `=`, quotes.
 check-env-dev:
-	@if grep -qsE "^ENVIRONMENT=[\"']?(production|staging)" .env; then \
+	@if grep -qsE "^[[:space:]]*(export[[:space:]]+)?ENVIRONMENT[[:space:]]*=[[:space:]]*[\"']?(production|staging)" .env; then \
 		echo "ERROR: .env is not a dev config (ENVIRONMENT is production or staging) — wrong host?"; exit 1; \
 	fi
 
