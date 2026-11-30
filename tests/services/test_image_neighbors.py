@@ -17,7 +17,7 @@ from app.services.image_filters import (
     ImageFilterParams,
     build_image_filter_query,
 )
-from app.services.image_neighbors import NeighborsTimeoutError, find_neighbors
+from app.services.image_neighbors import NeighborsTimeoutError, find_neighbors, listed_before
 
 # Per-sort values for 8 images, in creation order. Each has two tied values;
 # the nullable columns (last_post, total_pixels) also have two NULLs.
@@ -111,6 +111,24 @@ async def test_walk_matches_listing_order(db_session, test_user, sort_by, sort_o
 
     assert await _walk(db_session, query, sorting, expected[0], side=1) == expected
     assert await _walk(db_session, query, sorting, expected[-1], side=0) == expected[::-1]
+
+
+@pytest.mark.parametrize("sort_order", ["ASC", "DESC"])
+@pytest.mark.parametrize("sort_by", list(ImageSortBy))
+async def test_listed_before_counts_the_rows_ahead_of_each_image(
+    db_session, test_user, sort_by, sort_order
+):
+    await _create_images(db_session, test_user.user_id, sort_by)
+    expected = await _listing_order(db_session, select(Images), sort_by, sort_order)
+    sorting = _sorting(sort_by, sort_order)
+
+    for position, image_id in enumerate(expected):
+        image = await db_session.get(Images, image_id)
+        assert image is not None
+        count = await db_session.scalar(
+            select(func.count()).select_from(Images).where(listed_before(image, sorting))
+        )
+        assert count == position, f"image {image_id}"
 
 
 async def test_ends_return_none(db_session, test_user):

@@ -7,7 +7,7 @@ These tests cover the /api/v1/images endpoints including:
 - Searching and filtering
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
@@ -4419,6 +4419,68 @@ class TestBookmarkPage:
         # Should return a page number because user can see all images
         assert data["page"] == 1
         assert data["image_id"] == hidden_img.image_id
+
+    @pytest.mark.parametrize("sort_order", ["DESC", "ASC"])
+    async def test_bookmark_page_matches_listing_with_null_sort_values(
+        self, client: AsyncClient, db_session: AsyncSession, sort_order: str
+    ):
+        """The page the bookmark endpoint names is the page the listing shows it on.
+
+        last_post is NULL for most images, and NULL sorts first under DESC and last
+        under ASC. Every image takes a turn as the bookmark, so NULL and non-NULL
+        bookmarks are both checked against the listing itself.
+        """
+        from app.core.security import create_access_token
+
+        user = Users(
+            username=f"bkmnull{sort_order.lower()}",
+            email=f"bkmnull{sort_order.lower()}@test.com",
+            password="testpass",
+            password_type="bcrypt",
+            salt="testsalt_bkmnul",
+            active=1,
+            images_per_page=2,
+            sorting_pref="last_post",
+            sorting_pref_order=sort_order,
+        )
+        db_session.add(user)
+        await db_session.flush()
+
+        day_offsets = [5, None, 3, 1, None, 3, 9]  # two NULLs and a tied pair
+        images = [
+            Images(
+                filename=f"bkm_null_{i}",
+                ext="jpg",
+                md5_hash=f"bn{i:030d}",
+                user_id=user.user_id,
+                width=10,
+                height=10,
+                filesize=100,
+                status=1,
+                last_post=None
+                if days is None
+                else datetime(2024, 1, 1, tzinfo=UTC) + timedelta(days=days),
+            )
+            for i, days in enumerate(day_offsets)
+        ]
+        db_session.add_all(images)
+        await db_session.commit()
+
+        token = create_access_token(user.user_id)
+        client.headers.update({"Authorization": f"Bearer {token}"})
+
+        for i, image in enumerate(images):
+            user.bookmark = image.image_id
+            await db_session.commit()
+            page = (await client.get("/api/v1/images/bookmark/page")).json()["page"]
+            listing = await client.get(
+                f"/api/v1/images/?sort_by=last_post&sort_order={sort_order}&page={page}&per_page=2"
+            )
+            listed_ids = [listed["image_id"] for listed in listing.json()["images"]]
+            assert image.image_id in listed_ids, (
+                f"{sort_order}: image {i} (last_post offset {day_offsets[i]}) is not on "
+                f"listing page {page}: {listed_ids}"
+            )
 
     async def test_requires_authentication(self, client: AsyncClient):
         """Bookmark page endpoint requires authentication."""

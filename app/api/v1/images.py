@@ -138,7 +138,7 @@ from app.services.feed_response_cache import (
 )
 from app.services.image_filters import ImageFilterParams, build_image_filter_query
 from app.services.image_metadata_history import build_metadata_history
-from app.services.image_neighbors import NeighborsTimeoutError, find_neighbors
+from app.services.image_neighbors import NeighborsTimeoutError, find_neighbors, listed_before
 from app.services.image_processing import (
     create_thumbnail,
     get_image_dimensions,
@@ -2129,48 +2129,11 @@ async def get_bookmark_page(
     except ValueError:
         sort_enum = ImageSortBy.image_id
 
-    # Use ImageSortBy.get_column() to get the actual column (handles aliasing like date_added -> image_id)
-    sort_column = sort_enum.get_column(Images)
-    sort_column_name = sort_column.key  # Get column name for getattr on bookmark_image
-
-    # Get the bookmark's sort value
-    bookmark_sort_value = getattr(bookmark_image, sort_column_name)
-
-    # Handle NULL sort values - treat as "sorts last" (after all non-NULL values)
-    # If bookmark has NULL, it would appear at the end of both ASC and DESC sorts
-    if bookmark_sort_value is None:
-        # Count all non-NULL values as coming before this bookmark
-        # Also count NULL values with higher image_id (secondary sort is DESC)
-        position_filter = or_(
-            sort_column.isnot(None),
-            and_(
-                sort_column.is_(None),
-                Images.image_id > bookmark_id,  # type: ignore[operator,arg-type]
-            ),
-        )
-    else:
-        # Count images that come BEFORE the bookmark in the sorted order
-        # Secondary sort is always desc(image_id), so higher image_id wins ties
-        # For DESC: higher sort_value comes first, then higher image_id
-        # For ASC: lower sort_value comes first, then higher image_id (secondary is still DESC)
-        if sort_order.upper() == "DESC":
-            # Images before bookmark: higher sort value, or same value with higher image_id
-            position_filter = or_(
-                sort_column > bookmark_sort_value,
-                and_(
-                    sort_column == bookmark_sort_value,
-                    Images.image_id > bookmark_id,  # type: ignore[operator,arg-type]
-                ),
-            )
-        else:
-            # ASC: lower sort value, or same value with higher image_id (secondary is DESC)
-            position_filter = or_(
-                sort_column < bookmark_sort_value,
-                and_(
-                    sort_column == bookmark_sort_value,
-                    Images.image_id > bookmark_id,  # type: ignore[operator,arg-type]
-                ),
-            )
+    # sort_order is a stored preference of mixed case; ImageSortParams normalises it
+    position_filter = listed_before(
+        bookmark_image,
+        ImageSortParams(sort_by=sort_enum, sort_order=sort_order),  # type: ignore[arg-type]
+    )
 
     # Build count query with visibility filter
     count_query = select(func.count()).select_from(Images).where(position_filter)
