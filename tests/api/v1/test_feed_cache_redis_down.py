@@ -8,8 +8,6 @@ the app wired to that dead client.
 """
 
 import logging
-import socket
-from collections.abc import AsyncGenerator
 
 import pytest
 import redis.asyncio as redis
@@ -24,13 +22,8 @@ from tests.api.v1.test_feed_count import _img, _link, _tag, _user
 
 
 @pytest.fixture
-async def redis_client() -> AsyncGenerator[redis.Redis]:  # type: ignore[type-arg]
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    client = redis.Redis(host="127.0.0.1", port=port, decode_responses=True)
-    yield client
-    await client.aclose()
+def redis_client(unreachable_redis_client: redis.Redis) -> redis.Redis:  # type: ignore[type-arg]
+    return unreachable_redis_client
 
 
 def _logged(caplog: pytest.LogCaptureFixture, event: str) -> bool:
