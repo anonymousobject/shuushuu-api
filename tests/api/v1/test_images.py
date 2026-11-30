@@ -4441,7 +4441,7 @@ class TestBookmarkPage:
             active=1,
             images_per_page=2,
             sorting_pref="last_post",
-            sorting_pref_order=sort_order,
+            sorting_pref_order=sort_order.lower(),  # stored preferences are mixed case
         )
         db_session.add(user)
         await db_session.flush()
