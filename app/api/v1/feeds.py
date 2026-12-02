@@ -1,6 +1,6 @@
 """Atom feed endpoints."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from email.utils import format_datetime, parsedate_to_datetime
 from typing import Annotated
 
@@ -57,6 +57,11 @@ def _is_not_modified(request: Request, etag: str, last_mod: datetime | None) -> 
                 ims_dt = parsedate_to_datetime(ims)
             except TypeError, ValueError:
                 ims_dt = None
+            # HTTP dates are always UTC (RFC 9110 §5.6.7), but a "-0000" or
+            # missing zone parses naive, and a naive datetime can't be
+            # compared with the aware last_mod.
+            if ims_dt is not None and ims_dt.tzinfo is None:
+                ims_dt = ims_dt.replace(tzinfo=UTC)
             if ims_dt is not None and ims_dt >= last_mod:
                 return True
 
