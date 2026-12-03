@@ -27,6 +27,7 @@ from app.models.tag import Tags
 from app.models.tag_external_link import TagExternalLinks
 from app.models.tag_link import TagLinks
 from app.models.user import Users
+from app.models.user_favorite import UserFavoriteLinks, UserFavoriteTags
 
 
 @pytest.mark.api
@@ -3719,6 +3720,291 @@ class TestUpdateTag:
         )
         alias_links = result.scalars().all()
         assert len(alias_links) == 0
+
+    async def test_setting_alias_migrates_favorite_tags(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        """Profile favorites of the alias tag move to the canonical, keeping position."""
+        perm = Perms(title="tag_update", desc="Update tags")
+        db_session.add(perm)
+        await db_session.commit()
+        await db_session.refresh(perm)
+
+        admin = Users(
+            username="adminfavtags",
+            password=get_password_hash("AdminPassword123!"),
+            password_type="bcrypt",
+            salt="",
+            email="adminfavtags@example.com",
+            active=1,
+            admin=1,
+        )
+        fan_a = Users(
+            username="favtagsfana",
+            password=get_password_hash("Password123!"),
+            password_type="bcrypt",
+            salt="",
+            email="favtagsfana@example.com",
+            active=1,
+        )
+        fan_b = Users(
+            username="favtagsfanb",
+            password=get_password_hash("Password123!"),
+            password_type="bcrypt",
+            salt="",
+            email="favtagsfanb@example.com",
+            active=1,
+        )
+        db_session.add_all([admin, fan_a, fan_b])
+        await db_session.commit()
+        for user in [admin, fan_a, fan_b]:
+            await db_session.refresh(user)
+
+        user_perm = UserPerms(user_id=admin.user_id, perm_id=perm.perm_id, permvalue=1)
+        db_session.add(user_perm)
+
+        canonical_source = Tags(title="Favtags Canonical", desc="canonical", type=TagType.SOURCE)
+        alias_source = Tags(title="Favtags Alias", desc="alias", type=TagType.SOURCE)
+        db_session.add_all([canonical_source, alias_source])
+        await db_session.commit()
+        for tag in [canonical_source, alias_source]:
+            await db_session.refresh(tag)
+
+        # A favorites only the alias; B favorites both (canonical row must win)
+        db_session.add_all(
+            [
+                UserFavoriteTags(user_id=fan_a.user_id, tag_id=alias_source.tag_id, position=2),
+                UserFavoriteTags(user_id=fan_b.user_id, tag_id=canonical_source.tag_id, position=0),
+                UserFavoriteTags(user_id=fan_b.user_id, tag_id=alias_source.tag_id, position=1),
+            ]
+        )
+        await db_session.commit()
+
+        login_response = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "adminfavtags", "password": "AdminPassword123!"},
+        )
+        access_token = login_response.json()["access_token"]
+
+        response = await client.put(
+            f"/api/v1/tags/{alias_source.tag_id}",
+            json={"title": "Favtags Alias", "alias_of": canonical_source.tag_id},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        assert response.status_code == 200
+
+        result = await db_session.execute(
+            select(
+                UserFavoriteTags.user_id, UserFavoriteTags.tag_id, UserFavoriteTags.position
+            ).where(
+                UserFavoriteTags.user_id.in_([fan_a.user_id, fan_b.user_id])  # type: ignore[attr-defined]
+            )
+        )
+        rows = {(row.user_id, row.tag_id): row.position for row in result}
+        assert rows == {
+            (fan_a.user_id, canonical_source.tag_id): 2,
+            (fan_b.user_id, canonical_source.tag_id): 0,
+        }
+
+    async def test_setting_alias_keeps_character_favorites_on_colliding_links_for_source(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        """Aliasing a source must not cascade-delete favorites of its colliding character links."""
+        perm = Perms(title="tag_update", desc="Update tags")
+        db_session.add(perm)
+        await db_session.commit()
+        await db_session.refresh(perm)
+
+        admin = Users(
+            username="adminfavlinksrc",
+            password=get_password_hash("AdminPassword123!"),
+            password_type="bcrypt",
+            salt="",
+            email="adminfavlinksrc@example.com",
+            active=1,
+            admin=1,
+        )
+        fan_a = Users(
+            username="favlinksrcfana",
+            password=get_password_hash("Password123!"),
+            password_type="bcrypt",
+            salt="",
+            email="favlinksrcfana@example.com",
+            active=1,
+        )
+        fan_b = Users(
+            username="favlinksrcfanb",
+            password=get_password_hash("Password123!"),
+            password_type="bcrypt",
+            salt="",
+            email="favlinksrcfanb@example.com",
+            active=1,
+        )
+        db_session.add_all([admin, fan_a, fan_b])
+        await db_session.commit()
+        for user in [admin, fan_a, fan_b]:
+            await db_session.refresh(user)
+
+        user_perm = UserPerms(user_id=admin.user_id, perm_id=perm.perm_id, permvalue=1)
+        db_session.add(user_perm)
+
+        canonical_source = Tags(title="Favlinksrc Canonical", desc="canonical", type=TagType.SOURCE)
+        alias_source = Tags(title="Favlinksrc Alias", desc="alias", type=TagType.SOURCE)
+        char_shared = Tags(title="Favlinksrc Shared", desc="shared char", type=TagType.CHARACTER)
+        char_unique = Tags(title="Favlinksrc Unique", desc="unique char", type=TagType.CHARACTER)
+        db_session.add_all([canonical_source, alias_source, char_shared, char_unique])
+        await db_session.commit()
+        for tag in [canonical_source, alias_source, char_shared, char_unique]:
+            await db_session.refresh(tag)
+
+        link_canonical = CharacterSourceLinks(
+            character_tag_id=char_shared.tag_id,
+            source_tag_id=canonical_source.tag_id,
+            created_by_user_id=admin.user_id,
+        )
+        link_alias_dup = CharacterSourceLinks(
+            character_tag_id=char_shared.tag_id,
+            source_tag_id=alias_source.tag_id,
+            created_by_user_id=admin.user_id,
+        )
+        link_alias_unique = CharacterSourceLinks(
+            character_tag_id=char_unique.tag_id,
+            source_tag_id=alias_source.tag_id,
+            created_by_user_id=admin.user_id,
+        )
+        db_session.add_all([link_canonical, link_alias_dup, link_alias_unique])
+        await db_session.commit()
+        for link in [link_canonical, link_alias_dup, link_alias_unique]:
+            await db_session.refresh(link)
+
+        db_session.add_all(
+            [
+                UserFavoriteLinks(user_id=fan_a.user_id, link_id=link_alias_dup.id, position=3),
+                UserFavoriteLinks(user_id=fan_a.user_id, link_id=link_alias_unique.id, position=4),
+                UserFavoriteLinks(user_id=fan_b.user_id, link_id=link_canonical.id, position=0),
+                UserFavoriteLinks(user_id=fan_b.user_id, link_id=link_alias_dup.id, position=1),
+            ]
+        )
+        await db_session.commit()
+
+        login_response = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "adminfavlinksrc", "password": "AdminPassword123!"},
+        )
+        access_token = login_response.json()["access_token"]
+
+        response = await client.put(
+            f"/api/v1/tags/{alias_source.tag_id}",
+            json={"title": "Favlinksrc Alias", "alias_of": canonical_source.tag_id},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        assert response.status_code == 200
+
+        result = await db_session.execute(
+            select(
+                UserFavoriteLinks.user_id, UserFavoriteLinks.link_id, UserFavoriteLinks.position
+            ).where(
+                UserFavoriteLinks.user_id.in_([fan_a.user_id, fan_b.user_id])  # type: ignore[attr-defined]
+            )
+        )
+        rows = {(row.user_id, row.link_id): row.position for row in result}
+        assert rows == {
+            (fan_a.user_id, link_canonical.id): 3,
+            (fan_a.user_id, link_alias_unique.id): 4,
+            (fan_b.user_id, link_canonical.id): 0,
+        }
+
+        # The unique link kept its id and now sits on the canonical source
+        unique_source_id = await db_session.scalar(
+            select(CharacterSourceLinks.source_tag_id).where(
+                CharacterSourceLinks.id == link_alias_unique.id
+            )
+        )
+        assert unique_source_id == canonical_source.tag_id
+
+    async def test_setting_alias_keeps_character_favorites_on_colliding_links_for_character(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        """Aliasing a character must not cascade-delete favorites of its colliding links."""
+        perm = Perms(title="tag_update", desc="Update tags")
+        db_session.add(perm)
+        await db_session.commit()
+        await db_session.refresh(perm)
+
+        admin = Users(
+            username="adminfavlinkchar",
+            password=get_password_hash("AdminPassword123!"),
+            password_type="bcrypt",
+            salt="",
+            email="adminfavlinkchar@example.com",
+            active=1,
+            admin=1,
+        )
+        fan = Users(
+            username="favlinkcharfan",
+            password=get_password_hash("Password123!"),
+            password_type="bcrypt",
+            salt="",
+            email="favlinkcharfan@example.com",
+            active=1,
+        )
+        db_session.add_all([admin, fan])
+        await db_session.commit()
+        for user in [admin, fan]:
+            await db_session.refresh(user)
+
+        user_perm = UserPerms(user_id=admin.user_id, perm_id=perm.perm_id, permvalue=1)
+        db_session.add(user_perm)
+
+        canonical_char = Tags(
+            title="Favlinkchar Canonical", desc="canonical", type=TagType.CHARACTER
+        )
+        alias_char = Tags(title="Favlinkchar Alias", desc="alias", type=TagType.CHARACTER)
+        source_shared = Tags(title="Favlinkchar Source", desc="shared source", type=TagType.SOURCE)
+        db_session.add_all([canonical_char, alias_char, source_shared])
+        await db_session.commit()
+        for tag in [canonical_char, alias_char, source_shared]:
+            await db_session.refresh(tag)
+
+        link_canonical = CharacterSourceLinks(
+            character_tag_id=canonical_char.tag_id,
+            source_tag_id=source_shared.tag_id,
+            created_by_user_id=admin.user_id,
+        )
+        link_alias_dup = CharacterSourceLinks(
+            character_tag_id=alias_char.tag_id,
+            source_tag_id=source_shared.tag_id,
+            created_by_user_id=admin.user_id,
+        )
+        db_session.add_all([link_canonical, link_alias_dup])
+        await db_session.commit()
+        for link in [link_canonical, link_alias_dup]:
+            await db_session.refresh(link)
+
+        db_session.add(
+            UserFavoriteLinks(user_id=fan.user_id, link_id=link_alias_dup.id, position=5)
+        )
+        await db_session.commit()
+
+        login_response = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "adminfavlinkchar", "password": "AdminPassword123!"},
+        )
+        access_token = login_response.json()["access_token"]
+
+        response = await client.put(
+            f"/api/v1/tags/{alias_char.tag_id}",
+            json={"title": "Favlinkchar Alias", "alias_of": canonical_char.tag_id},
+            headers={"Authorization": f"Bearer {access_token}"},
+        )
+        assert response.status_code == 200
+
+        result = await db_session.execute(
+            select(UserFavoriteLinks.link_id, UserFavoriteLinks.position).where(
+                UserFavoriteLinks.user_id == fan.user_id
+            )
+        )
+        assert {(row.link_id, row.position) for row in result} == {(link_canonical.id, 5)}
 
     async def test_setting_alias_rejects_alias_chain(
         self, client: AsyncClient, db_session: AsyncSession

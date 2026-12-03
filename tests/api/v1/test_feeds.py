@@ -245,6 +245,29 @@ class TestGlobalImagesFeed:
         second = await client.get("/api/v1/images.atom", headers={"If-Modified-Since": last_mod})
         assert second.status_code == 304
 
+    async def test_if_modified_since_with_minus_zero_offset_returns_304(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        # "-0000" is RFC 5322 for "UTC, local offset unknown". It parses to a
+        # naive datetime, which a feed reader in production sent on every poll.
+        user = await _make_user(db_session, "imsnaive")
+        await _make_image(db_session, user, "imsn1")
+        first = await client.get("/api/v1/images.atom")
+        last_mod = first.headers["last-modified"].replace("GMT", "-0000")
+        second = await client.get("/api/v1/images.atom", headers={"If-Modified-Since": last_mod})
+        assert second.status_code == 304
+
+    async def test_if_modified_since_without_zone_before_last_change_returns_200(
+        self, client: AsyncClient, db_session: AsyncSession
+    ):
+        user = await _make_user(db_session, "imsnozone")
+        await _make_image(db_session, user, "imsz1")
+        response = await client.get(
+            "/api/v1/images.atom", headers={"If-Modified-Since": "Mon, 01 Jan 2001 00:00:00"}
+        )
+        assert response.status_code == 200
+        assert "<feed" in response.text
+
     async def test_empty_feed_is_200(self, client: AsyncClient, db_session: AsyncSession):
         response = await client.get("/api/v1/images.atom")
         assert response.status_code == 200
