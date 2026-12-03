@@ -9,13 +9,14 @@ statement of its own. No statement has an ``OR`` across columns, so a
 ``(sort_column, image_id)`` index can serve each.
 
 NULL sorts as the largest value (Postgres's default): first under DESC, last
-under ASC.
+under ASC. `listed_before` matches the rows ahead of an image in that order, for
+callers that need its position rather than its neighbours.
 """
 
 import time
 from typing import Any
 
-from sqlalchemy import Select, asc, desc
+from sqlalchemy import Select, and_, asc, desc, false, or_
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
@@ -41,6 +42,17 @@ class NeighborsTimeoutError(Exception):
 def _less_than(column: Any, value: Any) -> Any:
     """Rows before `value` in ascending order; NULL is the largest value."""
     return column.is_not(None) if value is None else column < value
+
+
+def _greater_than(column: Any, value: Any) -> Any:
+    """Rows after `value` in ascending order; NULL is the largest value."""
+    if value is None:
+        return false()
+    return or_(column > value, column.is_(None)) if column.expression.nullable else column > value
+
+
+def _tied(column: Any, value: Any) -> Any:
+    return column.is_(None) if value is None else column == value
 
 
 # Link bounds for a statement that puts no bound on images.image_id.
@@ -103,7 +115,7 @@ async def _find_side(
     id_order = desc(id_column) if is_next else asc(id_column)
 
     if column is not id_column:
-        tied = column.is_(None) if value is None else column == value
+        tied = _tied(column, value)
         id_clause, link_bounds = _past(id_column, current_id, greater=not is_next)
         found = await _first_id(
             db,
@@ -155,6 +167,20 @@ async def _find_side(
             deadline=deadline,
         )
     return found
+
+
+def listed_before(image: Images, sorting: ImageSortParams) -> Any:
+    """Predicate matching the rows listed before `image` in the listing's order.
+
+    For counting a row's position, e.g. the page a bookmark falls on. NULL
+    placement follows the module docstring.
+    """
+    column = sorting.sort_by.get_column(Images)
+    value = getattr(image, column.key)
+    earlier = (
+        _greater_than(column, value) if sorting.sort_order == "DESC" else _less_than(column, value)
+    )
+    return or_(earlier, and_(_tied(column, value), col(Images.image_id) > image.image_id))
 
 
 async def find_neighbors(
