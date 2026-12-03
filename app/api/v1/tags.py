@@ -43,6 +43,7 @@ from app.models.image_report_tag_suggestion import ImageReportTagSuggestions
 from app.models.permissions import UserGroups
 from app.models.tag_audit_log import TagAuditLog
 from app.models.tag_history import TagHistory
+from app.models.user_favorite import UserFavoriteLinks, UserFavoriteTags
 from app.schemas.audit import (
     TagAuditLogListResponse,
     TagAuditLogResponse,
@@ -121,6 +122,31 @@ def _record_link_audit(
             new_archive_url=new_archive_url,
         )
     )
+
+
+async def _move_favorites(
+    db: AsyncSession,
+    model: type[UserFavoriteTags] | type[UserFavoriteLinks],
+    id_column: Any,
+    *,
+    from_id: int,
+    to_id: int,
+) -> None:
+    """Re-point favorites of `from_id` at `to_id`, keeping position and created_at.
+
+    `id_column` is the favorited-thing column on `model` (`tag_id` or `link_id`).
+    A user who already favorites `to_id` keeps that row untouched and loses the
+    `from_id` one — the PK is (user_id, thing), so moving it would collide.
+    Caller owns the commit.
+    """
+    already_on_destination = select(model.user_id).where(id_column == to_id)  # type: ignore[call-overload]
+    await db.execute(
+        delete(model).where(
+            id_column == from_id,
+            model.user_id.in_(already_on_destination),  # type: ignore[attr-defined]
+        )
+    )
+    await db.execute(update(model).where(id_column == from_id).values({id_column: to_id}))
 
 
 async def _ordered_tag_links(tag_id: int, db: AsyncSession) -> list[TagExternalLinks]:
@@ -1870,16 +1896,40 @@ async def update_tag(  # noqa: C901, PLR0912, PLR0915
             .values(tag_id=canonical_id)
         )
 
+        # Profile favorites of the alias would be unreachable (favoriting an alias
+        # is refused on write), so they follow the tag. No-op for types that
+        # can't be favorited.
+        await _move_favorites(
+            db, UserFavoriteTags, UserFavoriteTags.tag_id, from_id=tag_id, to_id=canonical_id
+        )
+
         # Migrate character-source links (guarded by tag type)
         if tag.type == TagType.SOURCE:
             existing_cs_source = await db.execute(
-                select(CharacterSourceLinks.character_tag_id).where(  # type: ignore[call-overload]
-                    CharacterSourceLinks.source_tag_id == canonical_id
-                )
+                select(  # type: ignore[call-overload]
+                    CharacterSourceLinks.character_tag_id, CharacterSourceLinks.id
+                ).where(CharacterSourceLinks.source_tag_id == canonical_id)
             )
-            existing_cs_source_char_ids = {row[0] for row in existing_cs_source}
+            existing_cs_source_links = {row[0]: row[1] for row in existing_cs_source}
+            existing_cs_source_char_ids = set(existing_cs_source_links)
 
             if existing_cs_source_char_ids:
+                # Deleting a colliding link would cascade-delete its favorites, so
+                # move them onto the canonical's surviving link first.
+                colliding_source_links = await db.execute(
+                    select(CharacterSourceLinks.id, CharacterSourceLinks.character_tag_id).where(  # type: ignore[call-overload]
+                        CharacterSourceLinks.source_tag_id == tag_id,
+                        CharacterSourceLinks.character_tag_id.in_(existing_cs_source_char_ids),  # type: ignore[attr-defined]
+                    )
+                )
+                for alias_link_id, character_tag_id in colliding_source_links.all():
+                    await _move_favorites(
+                        db,
+                        UserFavoriteLinks,
+                        UserFavoriteLinks.link_id,
+                        from_id=alias_link_id,
+                        to_id=existing_cs_source_links[character_tag_id],
+                    )
                 await db.execute(
                     delete(CharacterSourceLinks).where(
                         CharacterSourceLinks.source_tag_id == tag_id,  # type: ignore[arg-type]
@@ -1895,13 +1945,29 @@ async def update_tag(  # noqa: C901, PLR0912, PLR0915
 
         elif tag.type == TagType.CHARACTER:
             existing_cs_char = await db.execute(
-                select(CharacterSourceLinks.source_tag_id).where(  # type: ignore[call-overload]
-                    CharacterSourceLinks.character_tag_id == canonical_id
-                )
+                select(  # type: ignore[call-overload]
+                    CharacterSourceLinks.source_tag_id, CharacterSourceLinks.id
+                ).where(CharacterSourceLinks.character_tag_id == canonical_id)
             )
-            existing_cs_char_source_ids = {row[0] for row in existing_cs_char}
+            existing_cs_char_links = {row[0]: row[1] for row in existing_cs_char}
+            existing_cs_char_source_ids = set(existing_cs_char_links)
 
             if existing_cs_char_source_ids:
+                # Same as the source branch: save favorites from the cascade.
+                colliding_char_links = await db.execute(
+                    select(CharacterSourceLinks.id, CharacterSourceLinks.source_tag_id).where(  # type: ignore[call-overload]
+                        CharacterSourceLinks.character_tag_id == tag_id,
+                        CharacterSourceLinks.source_tag_id.in_(existing_cs_char_source_ids),  # type: ignore[attr-defined]
+                    )
+                )
+                for alias_link_id, source_tag_id in colliding_char_links.all():
+                    await _move_favorites(
+                        db,
+                        UserFavoriteLinks,
+                        UserFavoriteLinks.link_id,
+                        from_id=alias_link_id,
+                        to_id=existing_cs_char_links[source_tag_id],
+                    )
                 await db.execute(
                     delete(CharacterSourceLinks).where(
                         CharacterSourceLinks.character_tag_id == tag_id,  # type: ignore[arg-type]
