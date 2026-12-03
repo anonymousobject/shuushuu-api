@@ -544,6 +544,25 @@ async def redis_client():
     await client.aclose()
 
 
+@pytest.fixture
+async def unreachable_redis_client():
+    """Real Redis client pointed at a port nothing listens on.
+
+    Every command raises a genuine ConnectionError. A module simulates an outage
+    by overriding `redis_client` with a fixture that returns this one.
+    """
+    import socket
+
+    import redis.asyncio as redis
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    client = redis.Redis(host="127.0.0.1", port=port, decode_responses=True)
+    yield client
+    await client.aclose()
+
+
 @pytest.fixture(scope="function")
 def app(db_session: AsyncSession, mock_redis) -> FastAPI:
     """

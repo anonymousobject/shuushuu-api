@@ -4,7 +4,7 @@
 # Ensure bash is used for all commands (required for read -p in clean target)
 SHELL := /bin/bash
 
-.PHONY: help dev dev-up dev-down dev-logs dev-ps test test-up test-down test-logs test-ps test-build-frontend pytest prod prod-up prod-down prod-logs prod-ps prod-build prod-build-frontend prod-migrate prod-restart prod-deploy prod-sync-frontend-assets clean check-env-test check-env-prod
+.PHONY: help dev dev-up dev-down dev-logs dev-ps test test-up test-down test-logs test-ps test-build-frontend pytest prod prod-up prod-down prod-logs prod-ps prod-build prod-build-frontend prod-migrate prod-restart prod-deploy prod-sync-frontend-assets clean check-env-dev check-env-test check-env-prod
 
 # Capture extra arguments for logs commands (e.g., `make dev-logs api`)
 ARGS = $(filter-out $@,$(MAKECMDGOALS))
@@ -87,13 +87,13 @@ ROLLOUT_SERVICES = api frontend arq-worker
 DEPLOY_SERVICES = $(if $(ARGS),$(ARGS),$(ROLLOUT_SERVICES))
 
 # Development targets
-dev:
+dev: check-env-dev
 	$(COMPOSE_DEV) up
 
-dev-up:
+dev-up: check-env-dev
 	$(COMPOSE_DEV) up -d
 
-dev-down:
+dev-down: check-env-dev
 	$(COMPOSE_DEV) down
 
 dev-logs:
@@ -106,6 +106,20 @@ dev-ps:
 # environment, so assert the config matches the stack before acting on it
 # (stops e.g. `make prod` on the dev box from consuming the dev .env).
 # Read-only targets (down/logs/ps) stay unguarded so cleanup always works.
+#
+# check-env-dev is the exception on both counts. It refuses a prod or test .env
+# rather than requiring a dev marker, because a dev .env may leave ENVIRONMENT
+# unset (app/config.py defaults it to development). And it guards dev-down:
+# dev, test and prod all share this directory's compose project name, so
+# `make dev-down` on the prod host removes the live prod containers. Nothing
+# legitimate runs dev-down against a production .env. Being a refusal, it fails
+# open on a spelling it doesn't recognise, so it matches every form compose's
+# dotenv parser accepts: leading space, `export`, spaces around `=`, quotes.
+check-env-dev:
+	@if grep -qsE "^[[:space:]]*(export[[:space:]]+)?ENVIRONMENT[[:space:]]*=[[:space:]]*[\"']?(production|staging)" .env; then \
+		echo "ERROR: .env is not a dev config (ENVIRONMENT is production or staging) — wrong host?"; exit 1; \
+	fi
+
 check-env-test:
 	@grep -q '^DOMAIN=test\.shuushuu\.com' .env || \
 		{ echo "ERROR: .env is not the test config (expected DOMAIN=test.shuushuu.com) — wrong host?"; exit 1; }
