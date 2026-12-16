@@ -25,6 +25,10 @@ class BannerResponse(BaseModel):
     middle_image: str | None
     right_image: str | None
 
+    # Seasonal theme id; None for ordinary banners. Defaulted so cached
+    # responses written before the column existed still validate.
+    season: str | None = None
+
     # Storage-routing flag consumed by _image_url to pick CDN vs local FS.
     # NOT excluded from serialization: BannerResponse instances are cached
     # to redis via model_dump_json(), and a field-level exclude=True drops

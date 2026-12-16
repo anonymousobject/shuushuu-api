@@ -235,3 +235,43 @@ def test_banner_response_round_trip_preserves_in_r2() -> None:
     round_tripped = BannerResponse.model_validate_json(resp.model_dump_json())
 
     assert round_tripped.in_r2 is True, "in_r2 was lost across the cache serialization round trip"
+
+
+def _season_payload(**extra: object) -> dict[str, object]:
+    return {
+        "banner_id": 1,
+        "name": "t",
+        "author": None,
+        "size": "small",
+        "supports_dark": True,
+        "supports_light": True,
+        "full_image": "eva/full.png",
+        "left_image": None,
+        "middle_image": None,
+        "right_image": None,
+        **extra,
+    }
+
+
+def test_banner_response_carries_season() -> None:
+    import json
+
+    from app.schemas.banner import BannerResponse
+
+    resp = BannerResponse.model_validate(_season_payload(season="christmas"))
+
+    assert resp.season == "christmas"
+    assert json.loads(resp.model_dump_json())["season"] == "christmas"
+    assert BannerResponse.model_validate_json(resp.model_dump_json()).season == "christmas"
+
+
+def test_banner_response_loads_cached_payload_without_season() -> None:
+    """A Redis entry written before the season column has no ``season`` key."""
+
+    import json
+
+    from app.schemas.banner import BannerResponse
+
+    resp = BannerResponse.model_validate_json(json.dumps(_season_payload()))
+
+    assert resp.season is None
