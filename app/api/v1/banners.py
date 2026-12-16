@@ -92,12 +92,14 @@ async def list_active_banners(
     pagination: Annotated[PaginationParams, Depends()],
     theme: Annotated[Literal["dark", "light"] | None, Query()] = None,
     size: Annotated[BannerSize | None, Query()] = None,
+    season: Annotated[str | None, Query(max_length=32)] = None,
 ) -> BannerListResponse:
     size_value = size.value if size is not None else None
     items, total = await list_banners(
         db,
         theme=theme,
         size=size_value,
+        season=season,
         page=pagination.page,
         per_page=pagination.per_page,
     )
