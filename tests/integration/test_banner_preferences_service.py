@@ -467,3 +467,74 @@ class TestGetCurrentBannerWithPreferences:
             user_id=1,
         )
         assert result.name == "fallback"
+
+
+class TestSeasonalBannerPins:
+    async def test_pin_rejects_seasonal_banner(self, db_session: AsyncSession):
+        from fastapi import HTTPException
+
+        from app.services.banner import pin_banner
+
+        banner = Banners(
+            name="snowy",
+            size=BannerSize.small,
+            supports_dark=True,
+            supports_light=True,
+            full_image="snowy.png",
+            active=True,
+            season="christmas",
+        )
+        db_session.add(banner)
+        await db_session.commit()
+        await db_session.refresh(banner)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await pin_banner(
+                user_id=1,
+                size=BannerSize.small,
+                theme=BannerTheme.dark,
+                banner_id=banner.banner_id,
+                db=db_session,
+            )
+        assert exc_info.value.status_code == 400
+        assert "seasonal" in exc_info.value.detail
+
+    async def test_pin_on_banner_that_later_gets_a_season_falls_through(
+        self,
+        db_session: AsyncSession,
+        redis_client: redis.Redis,
+    ):
+        from app.services.banner import get_current_banner
+
+        pinned = Banners(
+            name="was_ordinary",
+            size=BannerSize.small,
+            supports_dark=True,
+            supports_light=True,
+            full_image="was.png",
+            active=True,
+        )
+        fallback = Banners(
+            name="fallback",
+            size=BannerSize.small,
+            supports_dark=True,
+            supports_light=True,
+            full_image="fallback.png",
+            active=True,
+        )
+        db_session.add_all([pinned, fallback])
+        await db_session.commit()
+        await db_session.refresh(pinned)
+        db_session.add(
+            UserBannerPins(
+                user_id=1,
+                size=BannerSize.small,
+                theme=BannerTheme.dark,
+                banner_id=pinned.banner_id,
+            )
+        )
+        pinned.season = "christmas"
+        await db_session.commit()
+
+        result = await get_current_banner("dark", "small", db_session, redis_client, user_id=1)
+        assert result.name == "fallback"

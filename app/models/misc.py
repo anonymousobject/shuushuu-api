@@ -50,6 +50,9 @@ class BannerBase(SQLModel):
     supports_dark: bool = Field(default=True)
     supports_light: bool = Field(default=True)
 
+    # Seasonal theme id (e.g. "christmas"); NULL means an ordinary rotation banner
+    season: str | None = Field(default=None, max_length=32)
+
     # State
     active: bool = Field(default=True)
     in_r2: bool = Field(default=False)

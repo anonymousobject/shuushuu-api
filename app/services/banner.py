@@ -105,7 +105,7 @@ async def get_current_banner(  # noqa: C901, PLR0912
 
         if pin:
             banner = await db.get(Banners, pin.banner_id)
-            if banner and banner.active:
+            if banner and banner.active and banner.season is None:
                 try:
                     return BannerResponse.model_validate(banner)
                 except Exception:
@@ -128,7 +128,9 @@ async def get_current_banner(  # noqa: C901, PLR0912
     theme_filter_expr = cast(ColumnElement[bool], theme_filter == True)  # noqa: E712
     size_filter = cast(ColumnElement[bool], Banners.size == effective_size)
 
-    query = select(Banners).where(active_filter, theme_filter_expr, size_filter)
+    ordinary_filter = cast(ColumnElement[bool], cast(Any, Banners.season).is_(None))
+
+    query = select(Banners).where(active_filter, theme_filter_expr, size_filter, ordinary_filter)
 
     result = await db.execute(query)
     banners = result.scalars().all()
@@ -163,12 +165,14 @@ async def list_banners(
     db: AsyncSession,
     theme: str | None = None,
     size: str | None = None,
+    season: str | None = None,
     page: int = 1,
     per_page: int = 20,
 ) -> tuple[list[BannerResponse], int]:
     """List active banners with optional theme/size filtering.
 
-    Invalid layout rows are ignored.
+    Without ``season`` only ordinary banners (``season IS NULL``) are listed; with
+    it, only that season's. Invalid layout rows are ignored.
     """
 
     active_filter = cast(ColumnElement[bool], Banners.active == True)  # noqa: E712
@@ -188,6 +192,11 @@ async def list_banners(
     )
 
     query = select(Banners).where(active_filter, valid_layout_filter)
+
+    if season is None:
+        query = query.where(cast(ColumnElement[bool], cast(Any, Banners.season).is_(None)))
+    else:
+        query = query.where(cast(ColumnElement[bool], Banners.season == season))
 
     if theme is not None:
         if theme == "dark":
@@ -290,6 +299,8 @@ async def pin_banner(
         raise HTTPException(status_code=404, detail="Banner not found")
     if not banner.active:
         raise HTTPException(status_code=400, detail="Cannot pin an inactive banner")
+    if banner.season is not None:
+        raise HTTPException(status_code=400, detail="Cannot pin a seasonal banner")
     if banner.size != size:
         raise HTTPException(
             status_code=400,

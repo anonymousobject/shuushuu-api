@@ -239,3 +239,31 @@ class TestCurrentBannerWithAuth:
             params={"theme": "dark", "size": "small"},
         )
         assert response.status_code == 200
+
+
+@pytest.mark.api
+class TestPinSeasonalBanner:
+    async def test_pin_seasonal_banner_is_400(
+        self,
+        authenticated_client: AsyncClient,
+        db_session: AsyncSession,
+    ):
+        banner = Banners(
+            name="snowy",
+            size=BannerSize.small,
+            supports_dark=True,
+            supports_light=True,
+            full_image="snowy.png",
+            active=True,
+            season="christmas",
+        )
+        db_session.add(banner)
+        await db_session.commit()
+        await db_session.refresh(banner)
+
+        response = await authenticated_client.put(
+            "/api/v1/banners/preferences/pins/small/dark",
+            json={"banner_id": banner.banner_id},
+        )
+        assert response.status_code == 400
+        assert "seasonal" in response.json()["detail"]

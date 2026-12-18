@@ -104,7 +104,8 @@ async def test_upgrade_rebuilds_an_index_a_failed_concurrent_build_left_invalid(
             valid, indexdef = indexes[name]
             assert valid, name
             assert indexdef == f"CREATE INDEX {name} ON public.images USING btree {definition}"
-        assert await _revision(engine) == "0009_image_sort_seek_indexes"
+        # The chain moved past the previous revision (not pinned to a head).
+        assert await _revision(engine) != _PREVIOUS_REVISION
     finally:
         await engine.dispose()
 
