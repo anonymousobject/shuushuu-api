@@ -66,11 +66,18 @@ jobs:
     steps:
       # A SARIF category must be unique per image, or each upload would
       # replace the previous image's findings in the Security tab.
+      #
+      # The tag and digest are left out so the category survives a version
+      # bump. An upload closes alerts only in its own category, so with the
+      # tag in the name every bump left the old tag's alerts open for good.
+      # One image pinned at two tags would share a category; none is today.
       - name: Derive SARIF category
         id: category
         env:
           IMAGE: ${{ matrix.image }}
-        run: echo "name=trivy-image-${IMAGE//[^a-zA-Z0-9.-]/-}" >> "$GITHUB_OUTPUT"
+        run: |
+          repo=$(echo "$IMAGE" | sed -E 's/@.*$//; s/:[^:\/]*$//')
+          echo "name=trivy-image-${repo//[^a-zA-Z0-9.-]/-}" >> "$GITHUB_OUTPUT"
 
       - name: Run Trivy (SARIF for the Security tab)
         uses: aquasecurity/trivy-action@0.35.0
