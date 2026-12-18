@@ -98,3 +98,65 @@ class TestListBanners:
         assert isinstance(items, list)
         assert any(item["name"] == "list_banner" for item in items)
         assert all(item["name"] != "inactive_banner" for item in items)
+
+
+@pytest.mark.api
+class TestListBannersSeason:
+    async def _seed(self, db_session: AsyncSession) -> None:
+        for name, season, active in [
+            ("ordinary", None, True),
+            ("snowy", "christmas", True),
+            ("snowy_off", "christmas", False),
+            ("spooky", "halloween", True),
+        ]:
+            db_session.add(
+                Banners(
+                    name=name,
+                    size=BannerSize.small,
+                    supports_dark=True,
+                    supports_light=True,
+                    full_image=f"{name}.png",
+                    active=active,
+                    season=season,
+                )
+            )
+        await db_session.commit()
+
+    async def test_default_list_excludes_seasonal(
+        self, client_real_redis: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        await self._seed(db_session)
+
+        data = (await client_real_redis.get("/api/v1/banners")).json()
+
+        assert [i["name"] for i in data["items"]] == ["ordinary"]
+        assert data["total"] == 1
+
+    async def test_season_param_returns_that_seasons_active_banners(
+        self, client_real_redis: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        await self._seed(db_session)
+
+        response = await client_real_redis.get("/api/v1/banners", params={"season": "christmas"})
+
+        assert response.status_code == 200
+        data = response.json()
+        assert [i["name"] for i in data["items"]] == ["snowy"]
+        assert data["items"][0]["season"] == "christmas"
+        assert data["total"] == 1
+
+    async def test_unknown_season_is_empty(
+        self, client_real_redis: AsyncClient, db_session: AsyncSession
+    ) -> None:
+        await self._seed(db_session)
+
+        response = await client_real_redis.get("/api/v1/banners", params={"season": "easter"})
+
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+        assert response.json()["total"] == 0
+
+    async def test_season_longer_than_32_is_rejected(self, client_real_redis: AsyncClient) -> None:
+        response = await client_real_redis.get("/api/v1/banners", params={"season": "x" * 33})
+
+        assert response.status_code == 422

@@ -94,3 +94,12 @@ def test_bannerbase_has_in_r2_field():
     field = BannerBase.model_fields["in_r2"]
     assert field.annotation is bool
     assert field.default is False
+
+
+def test_bannerbase_has_nullable_season_field():
+    from app.models.misc import BannerBase
+
+    field = BannerBase.model_fields["season"]
+    assert field.default is None
+    assert any(getattr(m, "max_length", None) == 32 for m in field.metadata)
+    assert Banners(name="x").season is None
