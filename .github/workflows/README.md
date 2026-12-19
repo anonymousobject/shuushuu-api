@@ -40,7 +40,9 @@ Runs weekly, on demand, and on pull requests that change the compose file
 
 - Fails on CRITICAL and HIGH findings that have a fix available, except on
   pull requests, where it lists them in the job log and passes
-- Uploads SARIF to the GitHub Security tab (not on pull requests)
+- Uploads SARIF to the GitHub Security tab (not on pull requests), one
+  category per image with the tag left out, so a version bump replaces the old
+  tag's alerts
 - Does not cover the images compose builds; see Image Build below for api and arq-worker
 - Scans what the registry serves for each pinned tag, not the copy prod pulled
 
@@ -58,6 +60,8 @@ change the Dockerfile or the dependencies.
 - Fails on fixable CRITICAL and HIGH findings on the weekly and manual runs only;
   pull requests and merges list them in the job log and pass
 - Uploads SARIF to the GitHub Security tab (not on pull requests)
+- Weekly and manual runs build without the layer cache, so the scan sees the
+  Debian packages a fresh build would install
 - Does not cover frontend (built from the frontend repo), nginx or iqdb
 
 ## Key Features
