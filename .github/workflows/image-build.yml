@@ -81,6 +81,11 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          # The weekly and manual runs exist to find what changed upstream,
+          # so they build from scratch. A cached build reuses the Dockerfile's
+          # `apt-get upgrade` layer until the Dockerfile or the base image
+          # changes, and keeps reporting Debian fixes a fresh build installs.
+          no-cache: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
 
       - name: Run Trivy (SARIF for the Security tab)
         uses: aquasecurity/trivy-action@0.35.0
