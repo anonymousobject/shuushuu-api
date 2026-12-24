@@ -354,7 +354,7 @@ services:
   # exactly the build Image Scan checked, and each rebuild arrives as a
   # Dependabot PR (.github/dependabot.yml) rather than on the next pull.
   docker-socket-proxy:
-    image: tecnativa/docker-socket-proxy:3.4@sha256:176254e4ac5b6d95baa498748b832b7473708154724c5208fbb788efa38a5c28
+    image: tecnativa/docker-socket-proxy:3.4@sha256:0467aabfeed03217eda01a041ac7b207d764370658c6f3e1d48a08cbe2d8204d
     container_name: shuushuu-docker-socket-proxy-prod
     userns_mode: "host"
     group_add:
